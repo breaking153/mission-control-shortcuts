@@ -4,11 +4,14 @@ extension ShortcutConfiguration {
     private static let windowMouseStorageKey = "mcsc.shortcuts.windowMouseButtons"
 
     func isDesktopMouseBinding(_ binding: MouseShortcutBinding) -> Bool {
-        binding.modifiers == .shift && desktopMouseBindings.direction(for: binding.button) != nil
+        desktopMouseBindings.direction(for: binding) != nil
     }
 
-    mutating func setDesktopMouseButton(_ button: Int?, for direction: DesktopMouseBindings.Direction) {
-        desktopMouseBindings.assign(button, to: direction)
+    mutating func setDesktopMouseBinding(
+        _ binding: MouseShortcutBinding?,
+        for direction: DesktopMouseBindings.Direction
+    ) {
+        desktopMouseBindings.assign(binding, to: direction)
         windowMouseBindings = windowMouseBindings.filter { !isDesktopMouseBinding($0.value) }
     }
 

@@ -1,6 +1,6 @@
 import Cocoa
 
-/// Shared entry field for Command keyboard shortcuts and Shift mouse shortcuts.
+/// Shared entry field for keyboard shortcuts and modified mouse buttons.
 /// Click to arm, Delete or ✕ to clear, and Escape to cancel.
 ///
 /// An action is active exactly while its field shows a shortcut — there is no
@@ -108,7 +108,7 @@ final class ShortcutRecorderField: NSView {
         recordButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         recordButton.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         recordButton.toolTip = switch mouseMode {
-        case .desktop: "Click, then press a middle or side mouse button. The shortcut uses Shift."
+        case .desktop: "Click, then press a middle or side mouse button with ⌘ or ⇧."
         case .window: "Click, then press ⌘+Key or a middle or side mouse button with ⌘ or ⇧."
         case nil: "Click, then press a key combination with ⌘. Press Delete or the ✕ button to clear. Esc cancels."
         }
@@ -164,10 +164,10 @@ final class ShortcutRecorderField: NSView {
 
     /// The focused mouse recorder takes precedence over the global shortcut.
     func recordMouseButton(_ button: Int, modifiers: MouseShortcutBinding.Modifiers?) -> Bool {
-        guard let mouseMode, isRecording, NSApp.isActive, let window, window.isKeyWindow,
+        guard mouseMode != nil, isRecording, NSApp.isActive, let window, window.isKeyWindow,
               window.firstResponder === recordButton, DesktopMouseBindings.supportedButtons.contains(button)
         else { return false }
-        guard let modifiers = mouseMode == .desktop ? .shift : modifiers else {
+        guard let modifiers else {
             flashTransientHint("Use ⇧ or ⌘")
             return true
         }
@@ -252,7 +252,7 @@ final class ShortcutRecorderField: NSView {
 
     private var recordingTitle: NSAttributedString {
         let text = switch mouseMode {
-        case .desktop: "Press Mouse Button"
+        case .desktop: "Press ⌘/⇧ + Mouse"
         case .window: "Press Key or Mouse"
         case nil: assignedTitle ?? "Type Shortcut"
         }

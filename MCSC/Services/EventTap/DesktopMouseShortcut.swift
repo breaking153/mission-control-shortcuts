@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import IOKit.hidsystem
 
-/// Translates Shift + side button to the corresponding macOS Spaces shortcut.
+/// Dispatches configured mouse chords, giving desktop switching priority.
 /// Runs within the existing HID tap and stores only the buttons it consumed.
 final class DesktopMouseShortcut {
     private static let modifierMask: CGEventFlags = [
@@ -47,18 +47,15 @@ final class DesktopMouseShortcut {
             return true
         }
         guard let modifiers else { return false }
+        let binding = MouseShortcutBinding(button: button, modifiers: modifiers)
         let handled: Bool
-        if modifiers == .shift, let direction = bindings.direction(for: button) {
+        if let direction = bindings.direction(for: binding) {
             handled = Self.switchDesktop(direction, location: event.location, beforeSwitch: beforeSwitch)
             if handled {
                 AppLogger.eventTap.info("Mouse button \(button + 1, privacy: .public) requested adjacent Space")
             }
         } else {
-            handled = handleWindowShortcut?(
-                MouseShortcutBinding(button: button, modifiers: modifiers),
-                event.location
-            ) ??
-                false
+            handled = handleWindowShortcut?(binding, event.location) ?? false
         }
         if handled {
             consumedButtons |= mask

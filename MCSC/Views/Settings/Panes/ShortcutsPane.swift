@@ -96,13 +96,13 @@ final class ShortcutsPane: MCSCSettingsPane {
                            title: isLeft ? "Switch Left" : "Switch Right", recorder: recorder)
             recorder.onMouseChange = { [weak self] binding in
                 guard let self else { return false }
-                viewModel.config.setDesktopMouseButton(binding?.button, for: direction)
+                viewModel.config.setDesktopMouseBinding(binding, for: direction)
                 refresh()
                 return true
             }
             desktopRecorders[direction] = recorder
         }
-        section.addDescriptionLabel("Click a field, then press a middle or side button. Hold Shift to switch desktops.")
+        section.addDescriptionLabel("Click a field, then hold ⌘ or ⇧ and press a middle or side mouse button.")
         layoutView.addSeparatorSection()
     }
 
@@ -169,9 +169,7 @@ final class ShortcutsPane: MCSCSettingsPane {
             recorder.mouseBinding = viewModel.config.windowMouseBindings[action]
         }
         for (direction, recorder) in desktopRecorders {
-            recorder.mouseBinding = viewModel.config.desktopMouseBindings[direction].map {
-                MouseShortcutBinding(button: $0, modifiers: .shift)
-            }
+            recorder.mouseBinding = viewModel.config.desktopMouseBindings[direction]
         }
     }
 
