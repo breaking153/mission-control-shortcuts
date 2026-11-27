@@ -6,7 +6,7 @@ import Foundation
 // A keyboard shortcut is *active* exactly when a binding is assigned to its
 // action — there is no separate enable flag. Bindings are Command-implied
 // (⌘ + key, optionally Shift); Control/Option never participate, mirroring
-// `ShortcutActionRouter.shouldHandle(flags:)`.
+// `ShortcutActionRouter.isShortcutCandidate`.
 
 /// A single key combination bound to an action.
 struct ShortcutBinding: Codable, Equatable, Hashable {

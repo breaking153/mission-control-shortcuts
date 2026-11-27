@@ -107,6 +107,12 @@ final class DockInteractionSuppressor: DockInteractionSuppressorProtocol {
     /// Evaluates whether an intercepted event should be passed through or swallowed.
     /// Internal for direct unit testability without registering a CFMachPort event tap.
     func filterEvent(type: CGEventType, event: CGEvent) -> CGEvent? {
+        // Let side buttons reach the desktop shortcut even if this tap runs
+        // first. A matching release can arrive after Shift has been let go.
+        if type == .otherMouseDown || type == .otherMouseUp, DesktopMouseShortcut.buttonNumber(in: event) != nil {
+            return event
+        }
+
         // Check if suppression is enabled. Defaults to *disabled* when
         // unwired so a partially-configured suppressor can never
         // swallow system-wide input.

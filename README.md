@@ -161,6 +161,21 @@ Once Mission Control is open, point at any preview or just start typing.
 | `Cmd + H` | Hide app |
 | `Cmd + Space` | Recover a stuck Mission Control / Spotlight state |
 
+### Mouse shortcuts
+
+`Shift + Mouse 4` switches one Space left and `Shift + Mouse 5` switches one
+Space right. MCSC handles these before apps see the side-button click. The
+buttons use the enabled **Move left a space** and **Move right a space**
+shortcuts in macOS Keyboard Shortcuts.
+
+To change the mouse buttons, open **MCSC Settings → Shortcuts → Desktop**.
+Click **Switch Left** or **Switch Right**, then press a middle or side button.
+Use the new button with Shift. Press Delete or ✕ to clear a binding.
+
+The existing **Window** fields also accept a middle or side button with
+Command, Shift, or both. Recording replaces that action's current shortcut.
+A Shift combination assigned under **Desktop** takes priority over window actions.
+
 ### Trackpad gestures
 
 | Gesture | Action | With `Cmd` |

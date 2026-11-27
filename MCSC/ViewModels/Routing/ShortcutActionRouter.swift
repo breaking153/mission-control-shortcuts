@@ -35,12 +35,11 @@ final class ShortcutActionRouter {
     private let actions: ActionRegistry
 
     /// Cheap, allocation-free predicate answering "could this event possibly
-    /// route to any action?". Mirrors `shouldHandle(flags:)`, so a negative
-    /// answer guarantees `.ignore`.
+    /// route to any action?". A negative answer skips target resolution.
     ///
     /// Used by `ShortcutViewModel` *before* the expensive AX hit-test
     /// (`resolveTarget`) so plain typing (no Cmd) and unbound keys never pay
-    /// for WindowServer/app AX IPC. Must stay in sync with `routeShortcut`:
+    /// for WindowServer/app AX IPC:
     /// - flags need Command, without Control or Option,
     /// - key code must be bound to some action (⌘Space is always admitted;
     ///   its fixed handling lives in `MissionControlService`).
@@ -71,23 +70,13 @@ final class ShortcutActionRouter {
         self.actions = actions
     }
 
-    // The parameter list mirrors the full routing context of a key event;
-    // bundling it into a struct would touch 20+ test call sites for no
-    // behavioral gain, so the count rule is waived here deliberately.
     // swiftlint:disable:next function_parameter_count
-    func routeShortcut(
-        keyCode: Int64, flags: CGEventFlags, location: CGPoint,
-        config: ShortcutConfiguration, isMissionControlActive: Bool,
-        target: TargetResolution, service: AccessibilityServiceProtocol,
-        volumeService: MountedVolumeServiceProtocol? = nil,
-        hoverService: MissionControlHoverServiceProtocol? = nil,
-        isTitleBarHover: Bool = false, activateApp: @escaping (CGPoint) -> Void
+    func routeActions(
+        _ matched: [RoutedAction], location: CGPoint, config: ShortcutConfiguration, isMissionControlActive: Bool,
+        target: TargetResolution, service: AccessibilityServiceProtocol, volumeService: MountedVolumeServiceProtocol?,
+        hoverService: MissionControlHoverServiceProtocol?, isTitleBarHover: Bool,
+        activateApp: @escaping (CGPoint) -> Void
     ) -> ResolvedShortcutAction {
-        guard shouldHandle(flags: flags) else { return .ignore }
-        let includesShift = flags.contains(.maskShift)
-        // Binding-table match: which configured actions claim this exact
-        // combination? Empty ⇒ nothing to do, skip the AX work entirely.
-        let matched = config.matchedActions(keyCode: keyCode, includesShift: includesShift)
         guard !matched.isEmpty, isActive(isMissionControlActive: isMissionControlActive, target: target,
                                          config: config, isTitleBarHover: isTitleBarHover) else {
             return .ignore
@@ -135,10 +124,6 @@ final class ShortcutActionRouter {
 // MARK: - Routing internals
 
 private extension ShortcutActionRouter {
-    func shouldHandle(flags: CGEventFlags) -> Bool {
-        flags.contains(.maskCommand) && !flags.contains(.maskControl) && !flags.contains(.maskAlternate)
-    }
-
     private func isActive(
         isMissionControlActive: Bool,
         target: TargetResolution,

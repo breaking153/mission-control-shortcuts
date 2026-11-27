@@ -64,6 +64,11 @@ class SettingsPaneViewController: NSViewController {
         }
     }
 
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        refreshScrollingViewport()
+    }
+
     /// Record the laid-out frame size as the preferred pane size.
     func capturePreferredPaneSize() {
         view.layoutSubtreeIfNeeded()

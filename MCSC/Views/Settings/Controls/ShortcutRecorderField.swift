@@ -1,10 +1,7 @@
 import Cocoa
 
-/// macOS-style keyboard shortcut recorder, modeled on the System Settings
-/// "Keyboard Shortcut" field: click to arm, press ⌘(+⇧)+key to assign,
-/// Delete or the trailing ✕ clears the binding, Escape cancels. An assigned
-/// combination renders with per-glyph gaps ("⌘ W" / "⇧ ⌘ S") and a ✕ button
-/// appears after the field to remove the assignment.
+/// Shared entry field for Command keyboard shortcuts and Shift mouse shortcuts.
+/// Click to arm, Delete or ✕ to clear, and Escape to cancel.
 ///
 /// An action is active exactly while its field shows a shortcut — there is no
 /// separate checkbox. Pure AppKit (a container hosting two buttons), no timers
@@ -12,6 +9,19 @@ import Cocoa
 final class ShortcutRecorderField: NSView {
     /// Called whenever the user assigns or clears a combination.
     var onChange: ((ShortcutBinding?) -> Void)?
+    enum MouseMode {
+        case desktop, window
+    }
+
+    var onMouseChange: ((MouseShortcutBinding?) -> Bool)?
+    private let mouseMode: MouseMode?
+    var mouseBinding: MouseShortcutBinding? {
+        didSet {
+            if mouseBinding != oldValue {
+                updateDisplay()
+            }
+        }
+    }
 
     /// The assigned combination; `nil` renders the placeholder state and
     /// hides the clear button.
@@ -19,7 +29,6 @@ final class ShortcutRecorderField: NSView {
         didSet {
             guard binding != oldValue else { return }
             updateDisplay()
-            onChange?(binding)
         }
     }
 
@@ -51,15 +60,15 @@ final class ShortcutRecorderField: NSView {
     private var clearTrailingConstraint: NSLayoutConstraint!
     private var recordToClearConstraint: NSLayoutConstraint!
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
+    init(mouseMode: MouseMode? = nil) {
+        self.mouseMode = mouseMode
+        super.init(frame: .zero)
         commonInit()
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        commonInit()
+    required init?(coder _: NSCoder) {
+        fatalError("Use init(mouseMode:)")
     }
 
     private func commonInit() {
@@ -81,6 +90,12 @@ final class ShortcutRecorderField: NSView {
         recordButton.onKeyEvent = { [weak self] event in
             self?.handleKeyEvent(event)
         }
+        if mouseMode != nil {
+            recordButton.onMouseButton = { [weak self] event in
+                let modifiers = event.cgEvent.flatMap { DesktopMouseShortcut.shortcutModifiers(from: $0.flags) }
+                return self?.recordMouseButton(event.buttonNumber, modifiers: modifiers) ?? false
+            }
+        }
         updateDisplay()
     }
 
@@ -92,7 +107,11 @@ final class ShortcutRecorderField: NSView {
         // The glyph string must never truncate or squeeze out of view.
         recordButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         recordButton.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        recordButton.toolTip = "Click, then press a key combination with ⌘. Press Delete or the ✕ button to clear. Esc cancels."
+        recordButton.toolTip = switch mouseMode {
+        case .desktop: "Click, then press a middle or side mouse button. The shortcut uses Shift."
+        case .window: "Click, then press ⌘+Key or a middle or side mouse button with ⌘ or ⇧."
+        case nil: "Click, then press a key combination with ⌘. Press Delete or the ✕ button to clear. Esc cancels."
+        }
     }
 
     private func configureClearButton() {
@@ -135,11 +154,31 @@ final class ShortcutRecorderField: NSView {
         case Self.escapeKeyCode:
             endRecording()
         case Self.deleteKeyCode, Self.forwardDeleteKeyCode:
-            binding = nil
-            endRecording()
+            clearBinding(clearButton)
         default:
-            assign(from: event, keyCode: keyCode)
+            if mouseMode != .desktop {
+                assign(from: event, keyCode: keyCode)
+            }
         }
+    }
+
+    /// The focused mouse recorder takes precedence over the global shortcut.
+    func recordMouseButton(_ button: Int, modifiers: MouseShortcutBinding.Modifiers?) -> Bool {
+        guard let mouseMode, isRecording, NSApp.isActive, let window, window.isKeyWindow,
+              window.firstResponder === recordButton, DesktopMouseBindings.supportedButtons.contains(button)
+        else { return false }
+        guard let modifiers = mouseMode == .desktop ? .shift : modifiers else {
+            flashTransientHint("Use ⇧ or ⌘")
+            return true
+        }
+        let binding = MouseShortcutBinding(button: button, modifiers: modifiers)
+        guard onMouseChange?(binding) != false else {
+            flashTransientHint("Used by Desktop")
+            return true
+        }
+        endRecording()
+        mouseBinding = binding
+        return true
     }
 
     private func assign(from event: NSEvent, keyCode: Int64) {
@@ -157,6 +196,7 @@ final class ShortcutRecorderField: NSView {
         }
         binding = ShortcutBinding(keyCode: keyCode, includesShift: modifiers.contains(.shift))
         endRecording()
+        onChange?(binding)
     }
 
     private func endRecording() {
@@ -168,15 +208,21 @@ final class ShortcutRecorderField: NSView {
     /// Removes the assignment, deactivating the action — the keyboard
     /// equivalent of pressing Delete while recording.
     @objc private func clearBinding(_: NSButton) {
-        recordButton.window?.makeFirstResponder(nil)
-        binding = nil
+        endRecording()
+        if mouseMode == .desktop || mouseBinding != nil {
+            mouseBinding = nil
+            _ = onMouseChange?(nil)
+        } else {
+            binding = nil
+            onChange?(nil)
+        }
     }
 
     // MARK: - Display states
 
     private func updateDisplay() {
         cancelPendingHint()
-        let assigned = binding != nil
+        let assigned = assignedTitle != nil
         // Swap the trailing pin: field stretches full-width when unassigned,
         // makes room for the ✕ button once a combination is set.
         recordTrailingConstraint.isActive = !assigned
@@ -187,9 +233,13 @@ final class ShortcutRecorderField: NSView {
         recordButton.needsDisplay = true
     }
 
+    private var assignedTitle: String? {
+        mouseBinding?.displayString ?? binding?.displayString
+    }
+
     private var idleTitle: NSAttributedString {
-        if let binding {
-            return NSAttributedString(string: binding.displayString, attributes: [
+        if let assignedTitle {
+            return NSAttributedString(string: assignedTitle, attributes: [
                 .font: NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .medium),
                 .foregroundColor: NSColor.labelColor
             ])
@@ -201,7 +251,11 @@ final class ShortcutRecorderField: NSView {
     }
 
     private var recordingTitle: NSAttributedString {
-        let text = binding?.displayString ?? "Type Shortcut"
+        let text = switch mouseMode {
+        case .desktop: "Press Mouse Button"
+        case .window: "Press Key or Mouse"
+        case nil: assignedTitle ?? "Type Shortcut"
+        }
         return NSAttributedString(string: text, attributes: [
             .font: NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular),
             .foregroundColor: NSColor.tertiaryLabelColor
@@ -244,6 +298,7 @@ private final class RecordButton: NSButton {
     var onArm: (() -> Void)?
     var onResign: (() -> Void)?
     var onKeyEvent: ((NSEvent) -> Void)?
+    var onMouseButton: ((NSEvent) -> Bool)?
 
     override var acceptsFirstResponder: Bool {
         true
@@ -268,5 +323,11 @@ private final class RecordButton: NSButton {
 
     override func keyDown(with event: NSEvent) {
         onKeyEvent?(event)
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        if onMouseButton?(event) != true {
+            super.otherMouseDown(with: event)
+        }
     }
 }

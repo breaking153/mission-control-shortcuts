@@ -37,6 +37,15 @@ struct ShortcutConfiguration {
         didSet { persistShortcutBindings() }
     }
 
+    private static let desktopMouseStorageKey = "mcsc.shortcuts.desktopMouseButtons"
+    var desktopMouseBindings = DesktopMouseBindings.defaults {
+        didSet { UserDefaults.standard.set(desktopMouseBindings.stored, forKey: Self.desktopMouseStorageKey) }
+    }
+
+    var windowMouseBindings: [RoutedAction: MouseShortcutBinding] = [:] {
+        didSet { persistWindowMouseBindings() }
+    }
+
     /// `UserDefaults` key holding the JSON-encoded binding map. Exposed so
     /// test suites can reset persisted state between runs.
     static let bindingsStorageKey = "mcsc.shortcuts.bindings"
@@ -299,6 +308,10 @@ struct ShortcutConfiguration {
     init() {
         loadStoredToggles()
         loadStoredBindings()
+        desktopMouseBindings = DesktopMouseBindings(
+            stored: UserDefaults.standard.array(forKey: Self.desktopMouseStorageKey) as? [Int]
+        )
+        loadWindowMouseBindings()
         loadStoredGestureMappings()
         loadStoredMissionControlLabelStyle()
         if let value = UserDefaults.standard.object(forKey: Self.Keys.nativeButtonHitScale) as? Double {
@@ -480,6 +493,8 @@ struct ShortcutConfiguration {
         nativeWindowButtonHitScale = 1.6
         missionControlButtonScale = 1.25
         shortcutBindings = RoutedAction.defaultBindings
+        desktopMouseBindings = .defaults
+        windowMouseBindings = [:]
         resetGestureMappings()
     }
 
@@ -513,6 +528,10 @@ struct ShortcutConfiguration {
     /// another
     ///    action unassigns it from its previous owner.
     mutating func setBinding(_ binding: ShortcutBinding?, for action: RoutedAction) {
+        windowMouseBindings.removeValue(forKey: action)
+        if isSmartTabCloseEnabled, action == .closeTab {
+            windowMouseBindings.removeValue(forKey: .close)
+        }
         if isSmartTabCloseEnabled, action == .close || action == .closeTab {
             if let binding {
                 // Clear this combination from any other non-close action

@@ -20,6 +20,10 @@ protocol EventTapServiceProtocol: AnyObject {
     typealias ShortcutDetectedCallback = (Int64, CGEventFlags, CGPoint) -> Bool
     var onShortcutDetected: ShortcutDetectedCallback? { get set }
     var onMouseEvent: ((CGEventType, CGEvent) -> Bool)? { get set }
+    var onDesktopSwitch: (() -> Void)? { get set }
+    var onMouseButtonRecording: ((Int, MouseShortcutBinding.Modifiers?) -> Bool)? { get set }
+    var onWindowMouseShortcut: ((MouseShortcutBinding, CGPoint) -> Bool)? { get set }
+    var desktopMouseBindings: DesktopMouseBindings { get set }
     func start()
     func stop()
 }
@@ -33,11 +37,19 @@ extension EventTapServiceProtocol {
 final class EventTapService: EventTapServiceProtocol {
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
+    private let desktopMouseShortcut = DesktopMouseShortcut()
 
     var onShortcutDetected: ShortcutDetectedCallback?
     var onMouseEvent: ((CGEventType, CGEvent) -> Bool)?
+    var onDesktopSwitch: (() -> Void)?
+    var onMouseButtonRecording: ((Int, MouseShortcutBinding.Modifiers?) -> Bool)?
+    var onWindowMouseShortcut: ((MouseShortcutBinding, CGPoint) -> Bool)?
+    var desktopMouseBindings: DesktopMouseBindings {
+        get { desktopMouseShortcut.bindings }
+        set { desktopMouseShortcut.bindings = newValue }
+    }
 
-    /// Installs a `keyDown` event tap on the current run loop and enables it.
+    /// Installs the keyboard and mouse event tap on the current run loop and enables it.
     /// If no tap can be created (e.g. missing Accessibility permission), the
     /// call is a no-op and the failure is logged.
     func start() {
@@ -46,6 +58,9 @@ final class EventTapService: EventTapServiceProtocol {
             | (1 << CGEventType.leftMouseDown.rawValue)
             | (1 << CGEventType.leftMouseDragged.rawValue)
             | (1 << CGEventType.leftMouseUp.rawValue)
+            | (1 << CGEventType.otherMouseDown.rawValue)
+            | (1 << CGEventType.otherMouseDragged.rawValue)
+            | (1 << CGEventType.otherMouseUp.rawValue)
 
         guard let eventTap = CGEvent.tapCreate(
             tap: .cghidEventTap,
@@ -59,6 +74,13 @@ final class EventTapService: EventTapServiceProtocol {
                 // macOS disables event taps on timeout or user input; re-enable
                 // so shortcuts survive without an app restart.
                 service.reEnableTapIfDisabled(for: type)
+                if service.desktopMouseShortcut.handle(
+                    type: type, event: event, recordButton: service.onMouseButtonRecording,
+                    handleWindowShortcut: service.onWindowMouseShortcut,
+                    beforeSwitch: service.onDesktopSwitch
+                ) {
+                    return nil
+                }
                 if type != .keyDown, service.onMouseEvent?(type, event) == true {
                     return nil
                 }
@@ -99,6 +121,7 @@ final class EventTapService: EventTapServiceProtocol {
     /// until the app is restarted.
     private func reEnableTapIfDisabled(for type: CGEventType) {
         guard type == .tapDisabledByTimeout || type == .tapDisabledByUserInput, let eventTap else { return }
+        desktopMouseShortcut.reset()
         CGEvent.tapEnable(tap: eventTap, enable: true)
         let reason = type == .tapDisabledByTimeout ? "timeout" : "user input"
         AppLogger.eventTap.warning("Event tap disabled by system (\(reason, privacy: .public)); re-enabled.")
@@ -117,6 +140,7 @@ final class EventTapService: EventTapServiceProtocol {
         }
         eventTap = nil
         runLoopSource = nil
+        desktopMouseShortcut.reset()
         AppLogger.eventTap.info("Event tap stopped.")
     }
 }

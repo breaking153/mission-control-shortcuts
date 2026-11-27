@@ -7,6 +7,12 @@ import Cocoa
 @MainActor
 extension ShortcutViewModel {
     func setupShortcutHandler() {
+        eventTapService.onWindowMouseShortcut = { [weak self] binding, location in
+            guard let self, let action = self.config.windowMouseBindings.first(where: { $0.value == binding })?.key,
+                  self.executeShortcutActions([action], at: location) else { return false }
+            AppLogger.eventTap.info("Window mouse shortcut handled: \(action.rawValue, privacy: .public)")
+            return true
+        }
         eventTapService.onShortcutDetected = { [weak self] keyCode, flags, location in
             guard let self else { return false }
 
@@ -53,18 +59,24 @@ extension ShortcutViewModel {
         let isControlPressed = flags.contains(.maskControl)
         let isOptionPressed = flags.contains(.maskAlternate)
 
-        if isCmdPressed && !isShiftPressed && !isControlPressed && !isOptionPressed,
+        if isCmdPressed, !isShiftPressed, !isControlPressed, !isOptionPressed,
            keyCode == ShortcutActionRouter.kKeySpace, self.config.isCmdSpaceEnabled,
            !self.missionControlService.isSimulating, self.missionControlService.checkMissionControlActive() {
             self.missionControlService.executeFixSequence()
             return true
         }
 
+        let matched = config.matchedActions(keyCode: keyCode, includesShift: isShiftPressed)
+        guard executeShortcutActions(matched, at: location) else { return false }
+        AppLogger.eventTap.info("Shortcut matched and consumed: keyCode=\(keyCode, privacy: .public)")
+        return true
+    }
+
+    private func executeShortcutActions(_ matched: [RoutedAction], at location: CGPoint) -> Bool {
+        guard !matched.isEmpty else { return false }
         let effectiveLocation = (location == .zero) ? self.currentAXMouseLocation() : location
         let target: TargetResolution = if self.missionControlService.isMissionControlActive,
-                                          self.config
-                                              .matchedActions(keyCode: keyCode, includesShift: isShiftPressed)
-                                              .contains(.fullscreen),
+                                          matched.contains(.fullscreen),
                                           let window = self.hoverService.fullscreenWindow(at: effectiveLocation),
                                           let windowID = window[kCGWindowNumber as String] as? CGWindowID {
             .missionControlPreview(windowInfo: window, windowID: windowID)
@@ -79,9 +91,8 @@ extension ShortcutViewModel {
         if case let .window(window) = target, !self.missionControlService.isMissionControlActive {
             isTitleBarHover = self.isTitleBarHover(window: window, at: effectiveLocation)
         }
-        let resolution = self.shortcutRouter.routeShortcut(
-            keyCode: keyCode,
-            flags: flags,
+        let resolution = self.shortcutRouter.routeActions(
+            matched,
             location: effectiveLocation,
             config: self.config,
             isMissionControlActive: self.missionControlService.isMissionControlActive,
@@ -95,7 +106,6 @@ extension ShortcutViewModel {
 
         switch resolution {
         case let .consumeAndExecute(feedbackMode, action):
-            AppLogger.eventTap.info("Shortcut matched and consumed: keyCode=\(keyCode, privacy: .public)")
             self.executeFeedbackThenAction(
                 at: effectiveLocation,
                 feedbackMode: feedbackMode,

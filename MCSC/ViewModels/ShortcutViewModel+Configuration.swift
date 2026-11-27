@@ -1,6 +1,11 @@
 import Foundation
 
 extension ShortcutViewModel {
+    var onMouseButtonRecording: ((Int, MouseShortcutBinding.Modifiers?) -> Bool)? {
+        get { eventTapService.onMouseButtonRecording }
+        set { eventTapService.onMouseButtonRecording = newValue }
+    }
+
     var isNativeWindowButtonHitExpansionEnabled: Bool {
         get { config.isNativeWindowButtonHitExpansionEnabled }
         set {

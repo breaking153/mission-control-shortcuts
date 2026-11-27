@@ -8,6 +8,7 @@ final class ShortcutsPane: MCSCSettingsPane {
     /// Recorder fields keyed by the action they configure. `refresh()` reads
     /// state back into these.
     private var recorders: [RoutedAction: ShortcutRecorderField] = [:]
+    private var desktopRecorders: [DesktopMouseBindings.Direction: ShortcutRecorderField] = [:]
     private var smartTabCloseCheckbox: NSButton?
 
     override func loadView() {
@@ -18,10 +19,17 @@ final class ShortcutsPane: MCSCSettingsPane {
 
         buildTabSection(on: layoutView)
         buildWindowSection(on: layoutView)
+        buildDesktopSection(on: layoutView)
         buildAppSection(on: layoutView)
         buildSizingSection(on: layoutView)
 
         sizePaneToFitContent(minimumWidth: Self.minimumPaneWidth)
+        installScrollingViewport()
+        viewModel.onMouseButtonRecording = { [weak self] button, modifiers in
+            guard let self else { return false }
+            return desktopRecorders.values.contains { $0.recordMouseButton(button, modifiers: modifiers) }
+                || recorders.values.contains { $0.recordMouseButton(button, modifiers: modifiers) }
+        }
         refresh()
     }
 
@@ -56,24 +64,45 @@ final class ShortcutsPane: MCSCSettingsPane {
     private func buildWindowSection(on layoutView: SettingsLayoutView) {
         let windowSection = layoutView.addColumnSection(label: "Window", itemColumnMaximumWidth: 340)
         recorders[.close] = addShortcutRow(
-            section: windowSection, mode: .close, title: "Close", action: .close
+            section: windowSection, mode: .close, title: "Close", action: .close, allowsMouse: true
         )
         recorders[.minimize] = addShortcutRow(
-            section: windowSection, mode: .minimize, title: "Minimize", action: .minimize
+            section: windowSection, mode: .minimize, title: "Minimize", action: .minimize, allowsMouse: true
         )
         recorders[.fullscreen] = addShortcutRow(
-            section: windowSection, mode: .fullscreen, title: "Full Screen", action: .fullscreen
+            section: windowSection, mode: .fullscreen, title: "Full Screen", action: .fullscreen, allowsMouse: true
         )
         recorders[.moveNextDesktop] = addShortcutRow(
-            section: windowSection, mode: .spaceRight, title: "Next Desktop", action: .moveNextDesktop
+            section: windowSection, mode: .spaceRight, title: "Move Window Right", action: .moveNextDesktop,
+            allowsMouse: true
         )
         recorders[.movePreviousDesktop] = addShortcutRow(
-            section: windowSection, mode: .spaceLeft, title: "Previous Desktop", action: .movePreviousDesktop
+            section: windowSection, mode: .spaceLeft, title: "Move Window Left", action: .movePreviousDesktop,
+            allowsMouse: true
         )
         windowSection.addDescriptionLabel(
-            "Acts on the window under the cursor. Click a field and press ⌘+Key, with optional Shift. Press Delete to clear."
+            "Click a field to record ⌘+Key or a middle or side mouse button with ⌘ or ⇧. Press Delete to clear."
         )
 
+        layoutView.addSeparatorSection()
+    }
+
+    private func buildDesktopSection(on layoutView: SettingsLayoutView) {
+        let section = layoutView.addColumnSection(label: "Desktop", itemColumnMaximumWidth: 340)
+        for direction in DesktopMouseBindings.Direction.allCases {
+            let isLeft = direction == .left
+            let recorder = ShortcutRecorderField(mouseMode: .desktop)
+            addRecorderRow(section: section, mode: isLeft ? .spaceLeft : .spaceRight,
+                           title: isLeft ? "Switch Left" : "Switch Right", recorder: recorder)
+            recorder.onMouseChange = { [weak self] binding in
+                guard let self else { return false }
+                viewModel.config.setDesktopMouseButton(binding?.button, for: direction)
+                refresh()
+                return true
+            }
+            desktopRecorders[direction] = recorder
+        }
+        section.addDescriptionLabel("Click a field, then press a middle or side button. Hold Shift to switch desktops.")
         layoutView.addSeparatorSection()
     }
 
@@ -137,6 +166,12 @@ final class ShortcutsPane: MCSCSettingsPane {
         smartTabCloseCheckbox?.state = viewModel.isSmartTabCloseEnabled ? .on : .off
         for (action, recorder) in recorders {
             recorder.binding = viewModel.config.binding(for: action)
+            recorder.mouseBinding = viewModel.config.windowMouseBindings[action]
+        }
+        for (direction, recorder) in desktopRecorders {
+            recorder.mouseBinding = viewModel.config.desktopMouseBindings[direction].map {
+                MouseShortcutBinding(button: $0, modifiers: .shift)
+            }
         }
     }
 

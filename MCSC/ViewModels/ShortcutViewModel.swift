@@ -96,6 +96,9 @@ final class ShortcutViewModel {
 
     var config = ShortcutConfiguration() {
         didSet {
+            if config.desktopMouseBindings != oldValue.desktopMouseBindings {
+                eventTapService.desktopMouseBindings = config.desktopMouseBindings
+            }
             if config.shortcutBindings != oldValue.shortcutBindings || config.isCmdSpaceEnabled != oldValue
                 .isCmdSpaceEnabled {
                 syncMissionControlShortcuts()
@@ -185,6 +188,11 @@ final class ShortcutViewModel {
     }
 
     private func setupCallbacks() {
+        eventTapService.desktopMouseBindings = config.desktopMouseBindings
+        eventTapService.onDesktopSwitch = { [weak self] in
+            guard let self, self.hoverService.isMissionControlActive else { return }
+            self.hoverService.beginSpaceTransition()
+        }
         eventTapService.onMouseEvent = { [weak self] type, event in
             self?.nativeWindowButtonHitService?.handleEvent(type: type, event: event) ?? false
         }

@@ -19,14 +19,11 @@ extension MCSCSettingsPane {
         section: SettingsColumnSectionView,
         mode: CursorFeedbackOverlay.Mode,
         title: String,
-        action: RoutedAction
+        action: RoutedAction,
+        allowsMouse: Bool = false
     ) -> ShortcutRecorderField {
-        let titleLabel = NSTextField(labelWithString: "")
-        titleLabel.attributedStringValue = makeAttributedTitle(mode: mode, title: title)
-        section.addCustomView(titleLabel)
-
-        let recorder = ShortcutRecorderField()
-        recorder.setAccessibilityLabel("\(title) shortcut")
+        let recorder = ShortcutRecorderField(mouseMode: allowsMouse ? .window : nil)
+        addRecorderRow(section: section, mode: mode, title: title, recorder: recorder)
         recorder.binding = viewModel.config.binding(for: action)
         // `[weak self]`: the field never outlives its pane, but the closure
         // must not extend the pane's lifetime either way.
@@ -34,8 +31,27 @@ extension MCSCSettingsPane {
             self?.viewModel.config.setBinding(binding, for: action)
             self?.refreshAllPanes()
         }
-        section.addAccessoryView(recorder, to: titleLabel)
+        if allowsMouse {
+            recorder.onMouseChange = { [weak self] binding in
+                guard let self, viewModel.config.setWindowMouseBinding(binding, for: action) else { return false }
+                refreshAllPanes()
+                return true
+            }
+        }
         return recorder
+    }
+
+    func addRecorderRow(
+        section: SettingsColumnSectionView,
+        mode: CursorFeedbackOverlay.Mode,
+        title: String,
+        recorder: ShortcutRecorderField
+    ) {
+        let titleLabel = NSTextField(labelWithString: "")
+        titleLabel.attributedStringValue = makeAttributedTitle(mode: mode, title: title)
+        section.addCustomView(titleLabel)
+        recorder.setAccessibilityLabel("\(title) shortcut")
+        section.addAccessoryView(recorder, to: titleLabel)
     }
 
     private func makeAttributedTitle(mode: CursorFeedbackOverlay.Mode, title: String) -> NSAttributedString {
