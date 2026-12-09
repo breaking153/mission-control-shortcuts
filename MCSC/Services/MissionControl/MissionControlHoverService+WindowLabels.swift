@@ -100,7 +100,7 @@ extension MissionControlHoverService {
     /// Resolve entry snapshots at fixed AX destinations for at most 0.7s.
     /// Its normal 500ms interval resumes as soon as entry finishes.
     func scheduleEarlierEntryLabelRefresh(now: CFTimeInterval) {
-        guard isTracking, areWindowLabelsEnabled, isMissionControlActive,
+        guard isTracking, usesPersistentPreviewSnapshot, isMissionControlActive,
               needsStableLabelLayout, !isDragging, !isMouseDown,
               !isSpaceTransitioning, !isOverviewGestureInProgress, !isLabelDismissalPending,
               isMissionControlActiveProvider(),
@@ -226,15 +226,17 @@ extension MissionControlHoverService {
             finishWindowLabelEntry()
         }
         defer { scheduleEarlierEntryLabelRefresh(now: CACurrentMediaTime()) }
-        guard isTracking, areWindowLabelsEnabled, isMissionControlActive,
+        guard isTracking, usesPersistentPreviewSnapshot, isMissionControlActive,
               !isSpaceTransitioning, !isOverviewGestureInProgress, !isLabelDismissalPending,
               isMissionControlActiveProvider() else {
+            releaseOverviewGroups()
             releaseWindowLabels()
             return
         }
 
         let activeSpaces = spaceService.activeDisplaySpaces()
         guard !activeSpaces.isEmpty else {
+            releaseOverviewGroups()
             releaseWindowLabels()
             return
         }
@@ -296,6 +298,7 @@ extension MissionControlHoverService {
         }
 
         guard !labels.isEmpty else {
+            releaseOverviewGroups()
             releaseWindowLabels()
             return
         }
@@ -321,6 +324,16 @@ extension MissionControlHoverService {
             settlingLabelFrames.removeAll(keepingCapacity: false)
             labelLayoutStableSince = nil
             clearWindowLabelEntryScheduling()
+        }
+        // Wait for the native canvas to settle before masking its layout.
+        if !needsStableLabelLayout, isGroupingEnabled {
+            let covered = refreshOverviewGroups(labels)
+            labels.removeAll { covered.contains($0.windowID) }
+        }
+        guard areWindowLabelsEnabled, !labels.isEmpty else {
+            labelsOverlay?.invalidate()
+            labelsOverlay = nil
+            return
         }
         let oldCount = visibleWindowLabelCount
         if labelsOverlay == nil {

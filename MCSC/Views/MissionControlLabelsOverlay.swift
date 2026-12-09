@@ -16,6 +16,12 @@ final class MissionControlLabelsOverlay: FloatingOverlayProtocol {
     private var style = MissionControlLabelStyle()
     private var hoverLocation: CGPoint?
     private var draggedWindowID: CGWindowID?
+    private let staysVisibleOnHover: Bool
+
+    init(staysVisibleOnHover: Bool = false) {
+        self.staysVisibleOnHover = staysVisibleOnHover
+    }
+
     var isVisible: Bool {
         entries.values.contains { $0.panel.isVisible }
     }
@@ -79,7 +85,10 @@ final class MissionControlLabelsOverlay: FloatingOverlayProtocol {
                 if needsRedraw {
                     entry.view.needsDisplay = true
                 }
-                entry.panel.setFrame(frame, display: needsRedraw)
+                // Group disclosure can temporarily reuse this very panel.
+                if entry.panel.contentView === entry.view {
+                    entry.panel.setFrame(frame, display: needsRedraw)
+                }
                 entry.label = label
                 entry.titleWidth = textWidth
                 entries[label.windowID] = entry
@@ -137,6 +146,18 @@ final class MissionControlLabelsOverlay: FloatingOverlayProtocol {
         return entry.label.title
     }
 
+    func badge(for windowID: CGWindowID) -> (panel: NSPanel, view: NSView, frame: CGRect)? {
+        guard let entry = entries[windowID], let frame = entry.view.layout?.panelFrame else { return nil }
+        return (entry.panel, entry.view, frame)
+    }
+
+    func badgeID(at point: CGPoint) -> CGWindowID? {
+        entries.values
+            .filter { $0.view.layout?.panelFrame.contains(point) == true }
+            .map(\.label.windowID)
+            .min()
+    }
+
     func hide() {
         for entry in entries.values {
             entry.panel.orderOut(nil)
@@ -157,7 +178,8 @@ final class MissionControlLabelsOverlay: FloatingOverlayProtocol {
     private func applyHoverVisibility() {
         // Mission Control can briefly overlap previews while rearranging them.
         // Prefer the smallest hit, with a stable tie break, so only one label hides.
-        let hoveredWindowID = draggedWindowID ?? hoverLocation.flatMap { windowID(at: $0) }
+        let hoveredWindowID = draggedWindowID ??
+            (staysVisibleOnHover ? nil : hoverLocation.flatMap { windowID(at: $0) })
         for entry in entries.values {
             if entry.label.windowID == hoveredWindowID {
                 if entry.panel.isVisible {

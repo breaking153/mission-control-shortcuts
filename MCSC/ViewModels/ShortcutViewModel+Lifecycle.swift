@@ -23,7 +23,8 @@ extension ShortcutViewModel {
     /// When `false`, `MultitouchService` is not started — avoiding dlopen
     /// of MultitouchSupport.framework and its 60-120 Hz frame stream.
     var needsMultitouch: Bool {
-        config.isGesturesEnabled || (config.isMissionControlLabelsEnabled && hoverService.isMissionControlActive)
+        config.isGesturesEnabled || ((config.isMissionControlLabelsEnabled || config.isMissionControlGroupingEnabled)
+            && hoverService.isMissionControlActive)
     }
 
     /// `true` when the dock interaction suppressor should be active.
@@ -32,7 +33,7 @@ extension ShortcutViewModel {
     }
 
     var needsMissionControlTracking: Bool {
-        isHoverCloseButtonEnabled || config.isMissionControlLabelsEnabled
+        isHoverCloseButtonEnabled || config.isMissionControlLabelsEnabled || config.isMissionControlGroupingEnabled
     }
 
     /// Labels need system gesture frames only while Mission Control is open.

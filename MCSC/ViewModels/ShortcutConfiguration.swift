@@ -258,6 +258,10 @@ struct ShortcutConfiguration {
         }
     }
 
+    var isMissionControlGroupingEnabled = false {
+        didSet { UserDefaults.standard.set(isMissionControlGroupingEnabled, forKey: Self.Keys.missionControlGrouping) }
+    }
+
     var missionControlLabelStyle = MissionControlLabelStyle() {
         didSet {
             missionControlLabelStyle = missionControlLabelStyle.validated
@@ -342,6 +346,7 @@ struct ShortcutConfiguration {
 
         (\.isKeyboardNavigationEnabled, Keys.keyboardNavigation, true),
         (\.isMissionControlLabelsEnabled, Keys.missionControlLabelsEnabled, false),
+        (\.isMissionControlGroupingEnabled, Keys.missionControlGrouping, false),
         (\.isNativeWindowButtonHitExpansionEnabled, Keys.nativeButtonHitEnabled, true),
         (\.isSmartTabCloseEnabled, Keys.smartTabCloseEnabled, true),
         (\.isDockActionsOutsideMCEnabled, Keys.dockActionsOutsideMC, false),
@@ -681,6 +686,7 @@ private extension ShortcutConfiguration {
         /// Feature toggles
         static let keyboardNavigation = "mcsc.keyboardNavigation.enabled",
                    missionControlLabelsEnabled = "mcsc.missionControl.labels.enabled",
+                   missionControlGrouping = "mcsc.missionControl.grouping.enabled",
                    smartTabCloseEnabled = "mcsc.shortcuts.smartTabCloseEnabled",
                    dockActionsOutsideMC = "mcsc.dockActionsOutsideMC.enabled",
                    titleBarActionsOutsideMC = "mcsc.titleBarActionsOutsideMC.enabled"

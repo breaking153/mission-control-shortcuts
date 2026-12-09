@@ -126,6 +126,7 @@ extension MissionControlHoverService {
             }
             return false
         case .updated:
+            collapseGroupGallery()
             updateSearchUI()
             resetIdleTimer()
             return true
@@ -133,6 +134,7 @@ extension MissionControlHoverService {
             clearSearch()
             return true
         case .activate:
+            collapseGroupGallery()
             activateSelectedWindow()
             return true
         }

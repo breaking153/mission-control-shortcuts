@@ -84,6 +84,15 @@ own injected events.
 
 ## Keyboard Interaction & HID Event Tapping
 
+Grouped previews use the same active-Space AX snapshot as the persistent
+labels. Groups are scoped to the owner PID and display. The native canvas
+continues to place its windows. Hovering a member expands its app badge's
+existing non-activating panel; it adds larger, title-sorted window previews and
+a material mask over the other native thumbnails. The mask does not consume
+clicks or cover the Spaces bar. Images are captured only for the visible preview
+page, with existing screen recording authorization, and released when it closes.
+The grouped surface collapses before Space transitions and overview dismissal.
+
 Capturing keyboard events while Mission Control is open presents a unique macOS challenge:
 - **Session-level event taps** (`.sessionEventTap`) fail to receive alphanumeric `keyDown` events because the WindowServer grabs keyboard input for Exposé.
 - **Dedicated HID-level event tap:** MCSC installs `MCKeyboardTapService` at `.cghidEventTap` exclusively when Mission Control is active. This captures raw keystrokes before the WindowServer swallows them, enabling real-time fuzzy finding (`WindowSelectionEngine`).

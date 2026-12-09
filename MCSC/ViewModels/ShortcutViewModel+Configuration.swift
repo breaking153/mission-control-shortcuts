@@ -232,6 +232,11 @@ extension ShortcutViewModel {
         }
     }
 
+    var isMissionControlGroupingEnabled: Bool {
+        get { config.isMissionControlGroupingEnabled }
+        set { config.isMissionControlGroupingEnabled = newValue }
+    }
+
     var missionControlLabelStyle: MissionControlLabelStyle {
         get { config.missionControlLabelStyle }
         set {

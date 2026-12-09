@@ -53,6 +53,7 @@ final class ShortcutViewModel {
             }
         )
         service.areWindowLabelsEnabled = config.isMissionControlLabelsEnabled
+        service.isGroupingEnabled = config.isMissionControlGroupingEnabled
         service.windowLabelStyle = config.missionControlLabelStyle
         service.windowButtonScale = CGFloat(config.missionControlButtonScale)
         return service
@@ -96,6 +97,10 @@ final class ShortcutViewModel {
 
     var config = ShortcutConfiguration() {
         didSet {
+            if config.isMissionControlGroupingEnabled != oldValue.isMissionControlGroupingEnabled {
+                hoverService.isGroupingEnabled = config.isMissionControlGroupingEnabled
+                syncServiceLifecycles()
+            }
             if config.desktopMouseBindings != oldValue.desktopMouseBindings {
                 eventTapService.desktopMouseBindings = config.desktopMouseBindings
             }

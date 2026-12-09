@@ -13,6 +13,7 @@ final class GeneralSettingsPane: MCSCSettingsPane {
     private var hoverCloseCheckbox: NSButton!
     private var missionControlButtonScaleControl: WindowButtonScaleControl?
     private var missionControlLabelsCheckbox: NSButton!
+    private var missionControlGroupingCheckbox: NSButton!
     private var missionControlLabelStyleControls: MissionControlLabelStyleControls?
     private var keyboardNavCheckbox: NSButton!
     private var spotlightFixCheckbox: NSButton!
@@ -135,6 +136,22 @@ final class GeneralSettingsPane: MCSCSettingsPane {
         missionControlLabelStyleControls = labelStyleControls
         missionControl.addCustomView(labelStyleControls, verticalAlignment: .top)
         missionControl.addSpacing(6)
+        missionControlGroupingCheckbox = missionControl.addDescribedCheckbox(
+            title: "Group Window Previews",
+            description: "Hover a window in Mission Control to preview other windows from its app. "
+                + "Use macOS Group Windows by Application to stack the native thumbnails.",
+            target: self,
+            action: #selector(toggleMissionControlGrouping(_:))
+        )
+        let nativeGrouping = NSButton(title: "Open Desktop & Dock Settings…", target: self,
+                                      action: #selector(openNativeGroupingSettings))
+        nativeGrouping.bezelStyle = .rounded
+        missionControl.addCustomView(nativeGrouping)
+        let previewAccess = NSButton(title: "Window Thumbnail Permissions…", target: self,
+                                     action: #selector(requestWindowThumbnailAccess))
+        previewAccess.bezelStyle = .rounded
+        missionControl.addCustomView(previewAccess)
+        missionControl.addSpacing(6)
         keyboardNavCheckbox = missionControl.addDescribedCheckbox(
             title: "Keyboard Navigation",
             description: "Cycle through thumbnails with Tab and Shift-Tab, then press Return to activate. Type to filter windows by title.",
@@ -193,6 +210,7 @@ final class GeneralSettingsPane: MCSCSettingsPane {
         hoverCloseCheckbox?.state = viewModel.isHoverCloseButtonEnabled ? .on : .off
         refreshWindowButtonScaleControls()
         missionControlLabelsCheckbox?.state = viewModel.isMissionControlLabelsEnabled ? .on : .off
+        missionControlGroupingCheckbox?.state = viewModel.isMissionControlGroupingEnabled ? .on : .off
         refreshMissionControlLabelStyleControls()
         keyboardNavCheckbox?.state = viewModel.isKeyboardNavigationEnabled ? .on : .off
         spotlightFixCheckbox?.state = viewModel.isCmdSpaceEnabled ? .on : .off
@@ -265,6 +283,25 @@ final class GeneralSettingsPane: MCSCSettingsPane {
     @objc private func toggleHaptics(_ sender: NSButton) {
         viewModel.isHapticFeedbackEnabled.toggle()
         sender.state = viewModel.isHapticFeedbackEnabled ? .on : .off
+    }
+
+    @objc private func toggleMissionControlGrouping(_ sender: NSButton) {
+        viewModel.isMissionControlGroupingEnabled = sender.state == .on
+    }
+
+    @objc private func requestWindowThumbnailAccess() {
+        if !CGPreflightScreenCaptureAccess() {
+            _ = CGRequestScreenCaptureAccess()
+        }
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func openNativeGroupingSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Desktop-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     @objc private func toggleCursorFeedback(_ sender: NSButton) {

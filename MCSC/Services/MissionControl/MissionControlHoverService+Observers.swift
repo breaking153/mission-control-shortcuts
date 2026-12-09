@@ -68,8 +68,8 @@ extension MissionControlHoverService {
         debugLog("MissionControlHoverService.handleActivated called", category: AppLogger.missionControl)
         isMissionControlActive = true
         isLabelDismissalPending = false
-        entryLabelDeadline = areWindowLabelsEnabled ? CACurrentMediaTime() + 0.7 : nil
-        entryLabelEarlyRefreshesRemaining = areWindowLabelsEnabled ? 24 : 0
+        entryLabelDeadline = usesPersistentPreviewSnapshot ? CACurrentMediaTime() + 0.7 : nil
+        entryLabelEarlyRefreshesRemaining = usesPersistentPreviewSnapshot ? 24 : 0
         requireStableLabelLayout()
         lastKnownSpaceID = spaceService.currentSpaceID()
 

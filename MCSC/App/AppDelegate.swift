@@ -67,6 +67,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ]
             }
             if let hover = vm.hoverService as? MissionControlHoverService {
+                state["groupedApplicationCount"] = hover.overviewGroups.count
+                state["expandedWindowGroupCount"] = hover.groupGallery == nil ? 0 : 1
+                state["visibleGroupThumbnailCount"] = hover.groupGallery?.images.values
+                    .count(where: { !$0.isHidden }) ?? 0
                 state["isHoverMissionControlActive"] = hover.isMissionControlActive
                 state["isLabelDismissalPending"] = hover.isLabelDismissalPending
                 state["isOverviewGestureInProgress"] = hover.isOverviewGestureInProgress

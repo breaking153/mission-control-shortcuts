@@ -10,15 +10,16 @@ extension MissionControlHoverService {
     func startInputTap() {
         guard eventTap == nil else { return }
 
-        // NOTE: CGEventType.scrollWheel is explicitly EXCLUDED from this mask.
-        // On macOS, all two-finger trackpad gestures (swipes, pinches, double taps) emit
-        // scrollWheel events with horizontal/vertical deltas. Intercepting scrollWheel here
-        // would falsely trigger space transition suppression and break two-finger gesture routing.
-        let mask = (1 << CGEventType.mouseMoved.rawValue)
+        // Scroll is only consumed over the grouped overview. Elsewhere it
+        // goes to the system, independently of Space and gesture tracking.
+        var mask = (1 << CGEventType.mouseMoved.rawValue)
             | (1 << CGEventType.leftMouseDown.rawValue)
             | (1 << CGEventType.leftMouseDragged.rawValue)
             | (1 << CGEventType.leftMouseUp.rawValue)
             | (1 << CGEventType.flagsChanged.rawValue)
+        if isGroupingEnabled {
+            mask |= 1 << CGEventType.scrollWheel.rawValue
+        }
 
         guard let tap = CGEvent.tapCreate(
             tap: .cghidEventTap,
@@ -75,6 +76,15 @@ extension MissionControlHoverService {
             return event
         }
 
+        if type == .scrollWheel {
+            // Only page groups inside our panel. Never interpret trackpad
+            // scrolling as a system Space transition.
+            let consumed = groupGallery?.scroll(
+                at: event.location, delta: event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
+            ) ?? false
+            return consumed ? nil : event
+        }
+
         if type == .leftMouseDown {
             let location = event.location
             var intercepted = false
@@ -98,6 +108,10 @@ extension MissionControlHoverService {
             let location = event.location
             var intercepted = false
             let notifyDrag = { [weak self] in
+                if self?.dragGroupPress(to: location) == true {
+                    intercepted = true
+                    return
+                }
                 intercepted = self?.consumesCloseButtonMouseUp ?? false
                 self?.handleMouseDragged(at: location)
             }
@@ -113,6 +127,10 @@ extension MissionControlHoverService {
             let location = event.location
             var intercepted = false
             let notifyUp = { [weak self] in
+                if self?.finishGroupPress(at: location) == true {
+                    intercepted = true
+                    return
+                }
                 if self?.finishCloseButtonPress(at: location) == true {
                     intercepted = true
                     return

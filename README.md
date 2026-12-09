@@ -141,6 +141,17 @@ shortcuts and gestures, enable launch at login, or quit.
 
 Once Mission Control is open, point at any preview or just start typing.
 
+### Grouped window previews
+
+Enable **Settings → General → Mission Control → Group Window Previews**.
+Hover a native thumbnail from an app with multiple windows to see larger
+previews in title order. Other thumbnails on that display fade while the
+group is open. Click a preview to open its window. MCSC uses screen recording
+permission for window images and otherwise shows app icons and titles.
+
+To stack the native thumbnails themselves, enable **Group windows by
+application** in macOS **System Settings → Desktop & Dock → Mission Control**.
+
 ### Type-to-select
 
 | Input | Action |

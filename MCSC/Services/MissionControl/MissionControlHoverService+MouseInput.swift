@@ -12,6 +12,9 @@ extension MissionControlHoverService {
             return false
         }
 
+        if !(isEnabled && overlayRect?.contains(location) == true), beginGroupPress(at: location) {
+            return true
+        }
         beginFullscreenSpaceDrag(at: location)
         guard isEnabled, let rect = overlayRect, rect.contains(location), overlay.isVisible,
               let action = overlay.action(at: location),
@@ -30,6 +33,7 @@ extension MissionControlHoverService {
                 // labels visible while this press can still become a drag.
                 clearWindowLabelEntryScheduling()
                 labelsOverlay?.setDraggedWindowID(previewID)
+                groupBadgeOverlay?.setDraggedWindowID(previewID)
                 hideCloseOverlay()
                 hideSearchOverlay()
                 return false

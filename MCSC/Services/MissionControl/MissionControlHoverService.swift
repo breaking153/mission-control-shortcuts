@@ -5,6 +5,7 @@ import Cocoa
 protocol MissionControlHoverServiceProtocol: AnyObject {
     var isEnabled: Bool { get set }
     var areWindowLabelsEnabled: Bool { get set }
+    var isGroupingEnabled: Bool { get set }
     var windowLabelStyle: MissionControlLabelStyle { get set }
     var windowButtonScale: CGFloat { get set }
     var visibleWindowLabelCount: Int { get }
@@ -64,6 +65,15 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
     private var createdSearchOverlay: (any SearchBarOverlayProtocol)?
     private let animationStrategy: OverlayAnimationStrategy
     var labelsOverlay: MissionControlLabelsOverlay?
+    var overviewGroups: [CGWindowID: MissionControlWindowGroup] = [:]
+    var groupedPreviewFrames: [MissionControlWindowLabel] = []
+    var groupAnchorsByWindow: [CGWindowID: CGWindowID] = [:]
+    var groupBadgeOverlay: MissionControlLabelsOverlay?
+    var groupGallery: MissionControlGroupsPanel?
+    var groupHoverTimer: Timer?
+    var groupHoverTarget: CGWindowID?
+    var groupPress: MissionControlGroupPress?
+    var consumesGroupMouseUp = false
     var labelDisplaySpaces: [CGDirectDisplayID: Int] = [:]
     var labelsPurgeObserver: NSObjectProtocol?
     var labelsScreenObserver: NSObjectProtocol?
@@ -120,7 +130,26 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
     }
 
     var isSessionEnabled: Bool {
-        isEnabled || areWindowLabelsEnabled
+        isEnabled || areWindowLabelsEnabled || isGroupingEnabled
+    }
+
+    var usesPersistentPreviewSnapshot: Bool {
+        areWindowLabelsEnabled || isGroupingEnabled
+    }
+
+    var isGroupingEnabled = false {
+        didSet {
+            guard isGroupingEnabled != oldValue else { return }
+            if !isGroupingEnabled {
+                releaseOverviewGroups()
+            }
+            if isTracking {
+                stopInputTap()
+                startInputTap()
+            }
+            requireStableLabelLayout()
+            updateSessionFeatures()
+        }
     }
 
     /// Lazily created on first access so no `NSPanel` (and its GPU/IOSurface
@@ -349,6 +378,7 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
         missionControlSpacesBarFrames.removeAll(keepingCapacity: false)
         stopDockObserver()
         stopInputTap()
+        consumesGroupMouseUp = false
         consumesCloseButtonMouseUp = false
         stopWindowFetchTimer()
         removeSpaceChangeObserver()
@@ -441,7 +471,7 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
         currentMatches = []
         searchSession = WindowSearchSession()
 
-        if areWindowLabelsEnabled, isMissionControlActive {
+        if usesPersistentPreviewSnapshot, isMissionControlActive {
             beginSpaceTransition()
         }
 
@@ -487,6 +517,7 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
             updateCloseButtonPress(at: mouseLocation)
             return
         }
+        updateGroupHover(at: mouseLocation)
         // Label hit testing uses the existing preview snapshot, before the
         // slower AX/WindowServer throttle, and never consumes mouse input.
         updateWindowLabelHover(at: mouseLocation)
@@ -570,6 +601,24 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
         if isOverlayHovered {
             isOverlayHovered = false
             overlay.setHovered(false)
+        }
+
+        if groupHit(at: mouseLocation) != nil {
+            if let target = groupWindow(at: mouseLocation) {
+                hoveredWindow = target.info
+                currentPreviewFrame = target.frame
+                if isEnabled {
+                    showGroupedWindowControls(for: target.frame)
+                    overlayRect = overlay.currentAXRect
+                }
+            } else {
+                hideCloseOverlay()
+            }
+            return
+        }
+
+        if let controls = createdOverlay, controls.buttonScale != windowButtonScale {
+            controls.buttonScale = windowButtonScale
         }
 
         // 2. Active preview tile hysteresis:
@@ -670,6 +719,7 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
     /// Synchronously hides all Mission Control overlays (both close button and search bar)
     /// following unified lifecycle management (DRY).
     func hideAllOverlays() {
+        releaseOverviewGroups()
         releaseWindowLabels()
         hideCloseOverlay()
         hideSearchOverlay()
@@ -695,6 +745,9 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
     }
 
     func previewWindow(at point: CGPoint) -> (windowInfo: [String: Any], windowID: CGWindowID)? {
+        if groupHit(at: point) != nil {
+            return groupWindow(at: point).map { ($0.info, $0.id) }
+        }
         // 1. Fast path: if cursor is still within the active preview thumbnail frame
         if let currentPreviewFrame, currentPreviewFrame.contains(point),
            let hovered = hoveredWindow,
@@ -799,6 +852,7 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
 
     deinit {
         closeButtonHoldTimer?.invalidate()
+        groupHoverTimer?.invalidate()
         if let observer = labelsPurgeObserver {
             NotificationCenter.default.removeObserver(observer)
         }
