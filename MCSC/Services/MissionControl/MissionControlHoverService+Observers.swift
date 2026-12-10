@@ -64,9 +64,11 @@ extension MissionControlHoverService {
         guard !isMissionControlActive else { return }
         overviewSessionGeneration &+= 1
         fullscreenRequestGeneration &+= 1
+        cancelRectangleDrag()
         AppLogger.missionControl.info("Overview tracking session activated")
         debugLog("MissionControlHoverService.handleActivated called", category: AppLogger.missionControl)
         isMissionControlActive = true
+        readNativeAppGrouping()
         isLabelDismissalPending = false
         entryLabelDeadline = usesPersistentPreviewSnapshot ? CACurrentMediaTime() + 0.7 : nil
         entryLabelEarlyRefreshesRemaining = usesPersistentPreviewSnapshot ? 24 : 0
@@ -89,6 +91,7 @@ extension MissionControlHoverService {
         AppLogger.missionControl.info("Overview tracking session deactivated")
         debugLog("MissionControlHoverService.handleDeactivated called", category: AppLogger.missionControl)
         isMissionControlActive = false
+        usesNativeAppGrouping = false
         isLabelDismissalPending = false
         isOverviewGestureInProgress = false
         clearWindowLabelEntryScheduling()
@@ -97,6 +100,7 @@ extension MissionControlHoverService {
         isDragging = false
         isMouseDown = false
         pressedPreviewWindowID = nil
+        rectanglePreviewDrag = nil
         isSpaceTransitioning = false
         spaceTransitionTimeoutTimer?.invalidate()
         spaceTransitionTimeoutTimer = nil

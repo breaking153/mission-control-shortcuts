@@ -15,6 +15,13 @@ extension MissionControlHoverService {
         fullscreenRequestGeneration &+= 1
         let request = fullscreenRequestGeneration
         prepareForOverviewDismissal()
+        postOverviewEscape()
+        finishFullscreenRequest(windowID: windowID, processID: processID, displayID: displayID,
+                                allowedSpaces: allowedSpaces, exitContext: exitContext,
+                                request: request, remainingAttempts: 15)
+    }
+
+    func postOverviewEscape() {
         let source = CGEventSource(stateID: .hidSystemState)
         // A held Command key must not turn the dismissal into Command-Escape.
         for down in [true, false] {
@@ -22,9 +29,6 @@ extension MissionControlHoverService {
             event?.flags = []
             event?.post(tap: .cghidEventTap)
         }
-        finishFullscreenRequest(windowID: windowID, processID: processID, displayID: displayID,
-                                allowedSpaces: allowedSpaces, exitContext: exitContext,
-                                request: request, remainingAttempts: 15)
     }
 
     private func finishFullscreenRequest(

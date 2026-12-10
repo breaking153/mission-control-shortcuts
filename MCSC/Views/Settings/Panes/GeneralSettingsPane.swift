@@ -124,7 +124,7 @@ final class GeneralSettingsPane: MCSCSettingsPane {
         missionControl.addSpacing(6)
         missionControlLabelsCheckbox = missionControl.addDescribedCheckbox(
             title: "Always Show Window Labels",
-            description: "Shows titles and app icons on window thumbnails. Hovered windows use the system label.",
+            description: "Shows titles and icons in the native flat layout. With macOS app grouping, titles appear on hover.",
             target: self,
             action: #selector(toggleMissionControlLabels(_:))
         )

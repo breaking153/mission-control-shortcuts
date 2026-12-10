@@ -11,6 +11,7 @@ protocol MissionControlHoverServiceProtocol: AnyObject {
     var visibleWindowLabelCount: Int { get }
     var isTracking: Bool { get }
     var isMissionControlActive: Bool { get }
+    var usesNativeAppGrouping: Bool { get }
     var isDragging: Bool { get }
     var currentHoveredWindow: [String: Any]? { get }
     var currentHoveredWindowFrame: CGRect? { get }
@@ -65,6 +66,10 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
     private var createdSearchOverlay: (any SearchBarOverlayProtocol)?
     private let animationStrategy: OverlayAnimationStrategy
     var labelsOverlay: MissionControlLabelsOverlay?
+    var nativeHoveredPreview: MissionControlHoveredPreview?
+    var visiblePreviewSnapshot: [MissionControlVisiblePreview]?
+    var usesNativeAppGrouping = false
+    var nativeHoverRaiseAnchor: CGPoint?
     var overviewGroups: [CGWindowID: MissionControlWindowGroup] = [:]
     var groupedPreviewFrames: [MissionControlWindowLabel] = []
     var groupAnchorsByWindow: [CGWindowID: CGWindowID] = [:]
@@ -82,6 +87,9 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
     var isLabelDismissalPending = false
     var fullscreenSpaceDrag: MissionControlFullscreenDrag?
     var pressedPreviewWindowID: CGWindowID?
+    var rectanglePreviewDrag: RectanglePreviewDrag?
+    var rectangleSnapGeneration: UInt = 0
+    var rectangleSnapPreview: MissionControlSnapPreview?
     var closeButtonPress: MissionControlCloseButtonPress?
     var closeButtonHoldTimer: Timer?
     var consumesCloseButtonMouseUp = false
@@ -134,7 +142,7 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
     }
 
     var usesPersistentPreviewSnapshot: Bool {
-        areWindowLabelsEnabled || isGroupingEnabled
+        !usesNativeAppGrouping && (areWindowLabelsEnabled || isGroupingEnabled)
     }
 
     var isGroupingEnabled = false {
@@ -365,6 +373,7 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
         overviewSessionGeneration &+= 1
         fullscreenRequestGeneration &+= 1
         fullscreenSpaceDrag = nil
+        cancelRectangleDrag()
         isDragging = false
         isMouseDown = false
         pressedPreviewWindowID = nil
@@ -392,6 +401,7 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
 
     /// Suppresses overlays during in-flight space transitions (swipes or Ctrl+Arrow/Number keys).
     func beginSpaceTransition(duration: TimeInterval = 0.35) {
+        rectanglePreviewDrag = nil
         pressedPreviewWindowID = nil
         clearWindowLabelEntryScheduling()
         requireStableLabelLayout()
@@ -455,6 +465,7 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
     ///   tests. When `nil`, the current global cursor position is resolved
     ///   from the event system.
     func handleSpaceChange(at mouseLocation: CGPoint? = nil) {
+        rectanglePreviewDrag = nil
         spaceTransitionTimeoutTimer?.invalidate()
         spaceTransitionTimeoutTimer = nil
         isSpaceTransitioning = false
@@ -471,7 +482,7 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
         currentMatches = []
         searchSession = WindowSearchSession()
 
-        if usesPersistentPreviewSnapshot, isMissionControlActive {
+        if usesPersistentPreviewSnapshot || usesNativeAppGrouping, isMissionControlActive {
             beginSpaceTransition()
         }
 
@@ -517,6 +528,10 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
             updateCloseButtonPress(at: mouseLocation)
             return
         }
+        if let frame = nativeHoveredPreview?.label?.previewFrame, !frame.contains(mouseLocation),
+           overlayRect?.contains(mouseLocation) != true {
+            nativeHoveredPreview?.hide()
+        }
         updateGroupHover(at: mouseLocation)
         // Label hit testing uses the existing preview snapshot, before the
         // slower AX/WindowServer throttle, and never consumes mouse input.
@@ -561,7 +576,7 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
             fetchWindows()
         }
 
-        updateOverlay(at: mouseLocation)
+        updateOverlay(at: mouseLocation, allowsNativeHoverRaise: true)
     }
 
     // MARK: - Overlay Management
@@ -574,7 +589,8 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
     /// 3. Resolving the preview tile under cursor via Accessibility (macOS 27 WindowManager preview buttons).
     /// 4. Falls back to window frames seeded during unit testing.
     /// 5. Otherwise hides the overlay.
-    func updateOverlay(at mouseLocation: CGPoint, forceRefresh: Bool = false) {
+    func updateOverlay(at mouseLocation: CGPoint, forceRefresh: Bool = false,
+                       preferredWindowID: CGWindowID? = nil, allowsNativeHoverRaise: Bool = false) {
         guard !isDragging, !isMouseDown, !isSpaceTransitioning,
               !isOverviewGestureInProgress, !isLabelDismissalPending else {
             hideCloseOverlay()
@@ -591,7 +607,11 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
         }
 
         // 1. If mouse is hovering over the action button itself, keep it visible
-        if let rect = overlayRect, rect.contains(mouseLocation), hoveredWindow != nil, overlay.isVisible {
+        if preferredWindowID == nil, let rect = overlayRect, rect.contains(mouseLocation),
+           let hoveredWindow, overlay.isVisible,
+           !forceRefresh || !previewControlCovers(
+               for: hoveredWindow[kCGWindowNumber as String] as? CGWindowID ?? 0, near: rect
+           ).contains(where: { $0.intersects(rect) }) {
             isOverlayHovered = true
             overlay.setHovered(at: mouseLocation)
             return
@@ -624,13 +644,17 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
         // 2. Active preview tile hysteresis:
         // If cursor is still inside the current preview tile's visual bounds and the hovered window is valid
         // on the active desktop space, keep the overlay firmly anchored.
-        if !forceRefresh, let currentPreviewFrame, currentPreviewFrame.contains(mouseLocation),
+        if preferredWindowID == nil, !forceRefresh, let currentPreviewFrame, currentPreviewFrame.contains(mouseLocation),
            !isEnabled || (overlayRect != nil && overlay.isVisible),
            let hovered = hoveredWindow,
+           canKeepNativeHoveredWindow(hovered, at: mouseLocation),
            let wid = hovered[kCGWindowNumber as String] as? CGWindowID,
            isTestSeedingEnabled ||
            (spaceService.isWindowOnCurrentSpace(windowID: wid) && windows
                .contains(where: { ($0[kCGWindowNumber as String] as? CGWindowID) == wid })) {
+            if allowsNativeHoverRaise {
+                scheduleNativeHoverRaise(for: wid, at: mouseLocation)
+            }
             return
         }
 
@@ -644,11 +668,9 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
         // (WindowManager exposes AXButton preview tiles with their exact visual frame and "wid" attribute).
         // Candidate windows are strictly constrained to `currentWindowIDs` (active space only)
         // to prevent matching off-screen/masked preview buttons belonging to other spaces.
-        let currentWindowIDs = Set(windows.compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
-        if let (tileElement, wid) = accessibilityService.getMissionControlPreviewTile(
-            at: mouseLocation,
-            matchingWindowIDs: currentWindowIDs
-        ) {
+        let currentWindowIDs = preferredWindowID.map { Set([$0]) }
+            ?? Set(windows.compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
+        if let (tileElement, wid) = overviewPreviewTile(at: mouseLocation, matching: currentWindowIDs) {
             // Defense-in-depth: guarantee candidate belongs to active desktop space before showing overlay.
             guard isTestSeedingEnabled || spaceService.isWindowOnCurrentSpace(windowID: wid),
                   let winInfo = windows.first(where: { ($0[kCGWindowNumber as String] as? CGWindowID) == wid })
@@ -658,12 +680,19 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
             }
             let previewFrame = accessibilityService.getFrame(for: tileElement) ?? .zero
             if !previewFrame.isEmpty {
+                let samePreview = currentPreviewFrame == previewFrame
+                    && hoveredWindow?[kCGWindowNumber as String] as? CGWindowID == wid
                 hoveredWindow = winInfo
                 currentPreviewFrame = previewFrame
-                let closeButtonFrame = accessibilityService.getPreviewCloseButtonFrame(for: tileElement)
-                if isEnabled {
-                    overlay.show(for: previewFrame, closeButtonFrame: closeButtonFrame, mode: currentOverlayMode)
+                showNativeHoveredWindow(winInfo, id: wid, frame: previewFrame)
+                if isEnabled, !samePreview || forceRefresh || overlayRect == nil || !overlay.isVisible {
+                    let closeButtonFrame = accessibilityService.getPreviewCloseButtonFrame(for: tileElement)
+                    overlay.show(for: previewFrame, closeButtonFrame: closeButtonFrame,
+                                 avoiding: previewControlCovers(for: wid, near: previewFrame), mode: currentOverlayMode)
                     overlayRect = overlay.currentAXRect
+                }
+                if allowsNativeHoverRaise {
+                    scheduleNativeHoverRaise(for: wid, at: mouseLocation)
                 }
                 return
             }
@@ -698,6 +727,7 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
 
     /// Hides the close/action button overlay and clears active preview frame state.
     func hideCloseOverlay() {
+        nativeHoveredPreview?.hide()
         cancelCloseButtonPress()
         if hoveredWindow != nil || overlay.isVisible || currentPreviewFrame != nil {
             hoveredWindow = nil
@@ -719,6 +749,11 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
     /// Synchronously hides all Mission Control overlays (both close button and search bar)
     /// following unified lifecycle management (DRY).
     func hideAllOverlays() {
+        visiblePreviewSnapshot = nil
+        releaseRectangleSnapPreview()
+        nativeHoverRaiseAnchor = nil
+        nativeHoveredPreview?.stop()
+        nativeHoveredPreview = nil
         releaseOverviewGroups()
         releaseWindowLabels()
         hideCloseOverlay()
@@ -751,6 +786,7 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
         // 1. Fast path: if cursor is still within the active preview thumbnail frame
         if let currentPreviewFrame, currentPreviewFrame.contains(point),
            let hovered = hoveredWindow,
+           canKeepNativeHoveredWindow(hovered, at: point),
            let wid = hovered[kCGWindowNumber as String] as? CGWindowID,
            isTestSeedingEnabled ||
            (spaceService.isWindowOnCurrentSpace(windowID: wid) && windows
@@ -766,10 +802,7 @@ final class MissionControlHoverService: MissionControlHoverServiceProtocol {
         }
 
         let currentWindowIDs = Set(windows.compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
-        if let (tileElement, wid) = accessibilityService.getMissionControlPreviewTile(
-            at: point,
-            matchingWindowIDs: currentWindowIDs
-        ) {
+        if let (tileElement, wid) = overviewPreviewTile(at: point, matching: currentWindowIDs) {
             guard isTestSeedingEnabled || spaceService.isWindowOnCurrentSpace(windowID: wid),
                   let winInfo = windows.first(where: { ($0[kCGWindowNumber as String] as? CGWindowID) == wid })
             else {

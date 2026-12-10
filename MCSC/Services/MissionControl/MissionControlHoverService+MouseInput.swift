@@ -2,6 +2,8 @@ import Cocoa
 
 extension MissionControlHoverService {
     func handleMouseDown(at location: CGPoint) -> Bool {
+        nativeHoveredPreview?.hide()
+        cancelRectangleDrag()
         fullscreenSpaceDrag = nil
         if consumesCloseButtonMouseUp {
             cancelCloseButtonPress()
@@ -23,9 +25,13 @@ extension MissionControlHoverService {
                 "handleMouseDown: click at \(location) outside overlay - hiding overlays and preparing drag",
                 category: AppLogger.missionControl
             )
-            let previewID = labelsOverlay?.windowID(at: location)
+            let preview = fullscreenSpaceDrag == nil && !isSpaceTransitioning ? previewWindow(at: location) : nil
+            let previewID = preview?.windowID ?? labelsOverlay?.windowID(at: location)
                 ?? (currentPreviewFrame?.contains(location) == true
                     ? currentHoveredWindow?[kCGWindowNumber as String] as? CGWindowID : nil)
+            if let preview {
+                beginRectangleDrag(on: preview.windowInfo, id: preview.windowID, at: location)
+            }
             isMouseDown = true
             pressedPreviewWindowID = previewID
             if let previewID {
@@ -70,22 +76,30 @@ extension MissionControlHoverService {
         isDragging = true
         hideCloseOverlay()
         hideSearchOverlay()
+        updateRectangleSnapPreview(at: location)
     }
 
     func handleMouseUp(at location: CGPoint) {
+        releaseRectangleSnapPreview()
         endFullscreenSpaceDrag(at: location)
         guard isTracking, isSessionEnabled else {
             isDragging = false
             isMouseDown = false
             pressedPreviewWindowID = nil
+            cancelRectangleDrag()
             return
         }
+        let rectangleDrag = rectanglePreviewDrag
+        rectanglePreviewDrag = nil
         let wasDragging = isDragging
         let selectedPreview = pressedPreviewWindowID != nil
         isDragging = false
         isMouseDown = false
         pressedPreviewWindowID = nil
         if wasDragging {
+            if let rectangleDrag, requestRectangleSnap(for: rectangleDrag, at: location) {
+                return
+            }
             hideCloseOverlay()
             beginSpaceTransition()
         } else if selectedPreview {

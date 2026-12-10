@@ -6,10 +6,13 @@ import Symbols
 protocol PreviewCloseButtonOverlayProtocol: FloatingOverlayProtocol {
     var currentAXRect: CGRect { get }
     var buttonScale: CGFloat { get set }
+    var isRelocated: Bool { get }
     func action(at point: CGPoint) -> PreviewCloseButtonOverlay.Mode?
     func buttonFrame(at point: CGPoint) -> CGRect?
     func setHovered(at point: CGPoint?)
     func show(for previewFrame: CGRect, closeButtonFrame: CGRect?, mode: PreviewCloseButtonOverlay.Mode)
+    func show(for previewFrame: CGRect, closeButtonFrame: CGRect?, avoiding covers: [CGRect],
+              mode: PreviewCloseButtonOverlay.Mode)
     func show(at windowBounds: CGRect, mode: PreviewCloseButtonOverlay.Mode)
     func setMode(_ mode: PreviewCloseButtonOverlay.Mode)
     func setHovered(_ isHovered: Bool)
@@ -20,6 +23,8 @@ extension PreviewCloseButtonOverlayProtocol {
     var buttonScale: CGFloat {
         get { 1.25 } set {}
     }
+
+    var isRelocated: Bool { false }
 
     func action(at point: CGPoint) -> PreviewCloseButtonOverlay.Mode? {
         currentAXRect.contains(point) ? .close : nil
@@ -36,6 +41,11 @@ extension PreviewCloseButtonOverlayProtocol {
     func setLongPressing(_: Bool) {}
     func show(for previewFrame: CGRect, mode: PreviewCloseButtonOverlay.Mode = .close) {
         show(for: previewFrame, closeButtonFrame: nil, mode: mode)
+    }
+
+    func show(for previewFrame: CGRect, closeButtonFrame: CGRect?, avoiding _: [CGRect],
+              mode: PreviewCloseButtonOverlay.Mode) {
+        show(for: previewFrame, closeButtonFrame: closeButtonFrame, mode: mode)
     }
 
     func show(at windowBounds: CGRect) {
@@ -101,6 +111,7 @@ final class PreviewCloseButtonOverlay: PreviewCloseButtonOverlayProtocol {
     private var panel: NSPanel?
     private var buttonView: CloseButtonView?
     private var actionViews: [CloseButtonView] = []
+    private var isVertical = false
     var buttonScale: CGFloat = 1.25 {
         didSet {
             buttonScale = MissionControlWindowButtonLayout(scale: buttonScale).scale
@@ -110,7 +121,7 @@ final class PreviewCloseButtonOverlay: PreviewCloseButtonOverlayProtocol {
     }
 
     private var layout: MissionControlWindowButtonLayout {
-        .init(scale: buttonScale)
+        .init(scale: buttonScale, isVertical: isVertical)
     }
 
     var isVisible: Bool {
@@ -147,7 +158,9 @@ final class PreviewCloseButtonOverlay: PreviewCloseButtonOverlayProtocol {
         panel.animationBehavior = .none
         let content = NSView(frame: NSRect(origin: .zero, size: layout.size))
         for button in MissionControlWindowButton.allCases {
-            let view = CloseButtonView(frame: layout.visualFrame(for: button), strategy: strategy)
+            var visualFrame = layout.visualFrame(for: button)
+            visualFrame.origin.y = layout.size.height - visualFrame.maxY
+            let view = CloseButtonView(frame: visualFrame, strategy: strategy)
             switch button {
             case .close: buttonView = view
             case .minimize: view.setMode(.minimize)
@@ -166,23 +179,36 @@ final class PreviewCloseButtonOverlay: PreviewCloseButtonOverlayProtocol {
 
     /// Current button bounding box in AX/Quartz coordinates (for hit testing).
     private(set) var currentAXRect: CGRect = .zero
+    private(set) var isRelocated = false
 
-    /// Positions and displays the close button overlay.
-    ///
-    /// Centers the button over the native close button when `closeButtonFrame` is provided,
-    /// or centers over the top-left vertex `(previewFrame.minX, previewFrame.minY)` matching
-    /// macOS Mission Control preview thumbnail conventions. Clamps position within active screen bounds.
-    ///
-    /// - Parameters:
-    ///   - previewFrame: The visual bounds of the Mission Control preview tile in AX coordinates.
-    ///   - closeButtonFrame: Optional frame of the native close button for sub-pixel alignment.
-    ///   - mode: The action mode to display (e.g. `.close`, `.minimize`, `.quit`, `.fullscreen`).
     func show(for previewFrame: CGRect, closeButtonFrame: CGRect? = nil, mode: Mode = .close) {
+        show(for: previewFrame, closeButtonFrame: closeButtonFrame, avoiding: [], mode: mode)
+    }
+
+    /// Keeps the native corner when clear and relocates the whole hit area when a thumbnail covers it.
+    func show(for previewFrame: CGRect, closeButtonFrame: CGRect?, avoiding covers: [CGRect], mode: Mode) {
+        let primaryHeight = ScreenGeometry.primaryScreenHeight
+        let anchor = closeButtonFrame.flatMap { $0.isEmpty ? nil : CGPoint(x: $0.midX, y: $0.midY) }
+            ?? CGPoint(x: previewFrame.minX, y: previewFrame.minY)
+        let center = CGPoint(x: previewFrame.midX, y: previewFrame.midY)
+        guard let screen = ScreenGeometry.screenContaining(axPoint: center),
+              let placement = MissionControlWindowButtonLayout.placement(
+                  scale: buttonScale, anchor: anchor, preview: previewFrame,
+                  screen: ScreenGeometry.axBounds(for: screen), avoiding: covers
+              ) else {
+            hide()
+            return
+        }
+
         // WindowServer can leave a retained all-Spaces panel assigned only to
         // older desktops after Spaces/fullscreen changes. AppKit still reports
         // isVisible, and ordering it forward cannot repair that assignment.
         if let panel, !panel.isOnActiveSpace {
             AppLogger.missionControl.info("Recreating preview controls missing from the active Space")
+            releasePanel()
+        }
+        if isVertical != placement.layout.isVertical {
+            isVertical = placement.layout.isVertical
             releasePanel()
         }
         // Lazily create the panel on first use so no GPU-backed layer
@@ -192,11 +218,9 @@ final class PreviewCloseButtonOverlay: PreviewCloseButtonOverlayProtocol {
         }
         guard let panel else { return }
 
-        let primaryHeight = ScreenGeometry.primaryScreenHeight
-        let anchor = closeButtonFrame.flatMap { $0.isEmpty ? nil : CGPoint(x: $0.midX, y: $0.midY) }
-            ?? CGPoint(x: previewFrame.minX, y: previewFrame.minY)
-        guard let screen = ScreenGeometry.screenContaining(axPoint: anchor) else { return }
-        let frame = layout.panelFrame(anchor: anchor, screen: ScreenGeometry.axBounds(for: screen))
+        let frame = placement.frame
+        isRelocated = frame != MissionControlWindowButtonLayout(scale: buttonScale)
+            .panelFrame(anchor: anchor, screen: ScreenGeometry.axBounds(for: screen))
         let targetRect = NSRect(
             x: frame.minX, y: primaryHeight - frame.maxY, width: frame.width, height: frame.height
         )
@@ -281,6 +305,7 @@ final class PreviewCloseButtonOverlay: PreviewCloseButtonOverlayProtocol {
         panel?.orderOut(nil)
         currentAnchorOrigin = .zero
         currentAXRect = .zero
+        isRelocated = false
     }
 }
 

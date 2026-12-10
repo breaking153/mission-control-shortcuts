@@ -51,6 +51,7 @@ extension MissionControlHoverService {
     private func handleTapEvent(type: CGEventType, event: CGEvent) -> CGEvent? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             cancelCloseButtonPress()
+            cancelRectangleDrag()
             if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }

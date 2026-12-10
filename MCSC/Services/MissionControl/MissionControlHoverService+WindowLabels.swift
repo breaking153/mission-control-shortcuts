@@ -25,7 +25,7 @@ extension MissionControlHoverService {
 
     /// Retry after transient AX snapshots even if the pointer never moves.
     func refreshCloseOverlayAfterWindowFetch() {
-        guard isTracking, isEnabled, isMissionControlActive,
+        guard isTracking, isEnabled || usesNativeAppGrouping, isMissionControlActive,
               !isDragging, !isMouseDown, !consumesCloseButtonMouseUp, !isSpaceTransitioning,
               !isOverviewGestureInProgress, !isLabelDismissalPending,
               isMissionControlActiveProvider(),
@@ -81,6 +81,7 @@ extension MissionControlHoverService {
         }
 
         // IDs may be unchanged while titles or preview layout change.
+        visiblePreviewSnapshot = nil
         windows = filtered
         refreshWindowLabels()
     }
@@ -181,6 +182,9 @@ extension MissionControlHoverService {
         guard isOverviewGestureInProgress != inProgress else { return }
         isOverviewGestureInProgress = inProgress
         guard isMissionControlActive else { return }
+        if inProgress {
+            cancelRectangleDrag()
+        }
         beginSpaceTransition()
     }
 
@@ -226,7 +230,7 @@ extension MissionControlHoverService {
             finishWindowLabelEntry()
         }
         defer { scheduleEarlierEntryLabelRefresh(now: CACurrentMediaTime()) }
-        guard isTracking, usesPersistentPreviewSnapshot, isMissionControlActive,
+        guard isTracking, usesPersistentPreviewSnapshot || usesNativeAppGrouping, isMissionControlActive,
               !isSpaceTransitioning, !isOverviewGestureInProgress, !isLabelDismissalPending,
               isMissionControlActiveProvider() else {
             releaseOverviewGroups()
@@ -245,6 +249,7 @@ extension MissionControlHoverService {
             return
         }
         labelDisplaySpaces = activeSpaces
+        guard usesPersistentPreviewSnapshot else { return }
         if consumesCloseButtonMouseUp {
             if let press = closeButtonPress {
                 labelsOverlay?.setDraggedWindowID(press.windowID)

@@ -23,8 +23,10 @@ extension ShortcutViewModel {
     /// When `false`, `MultitouchService` is not started — avoiding dlopen
     /// of MultitouchSupport.framework and its 60-120 Hz frame stream.
     var needsMultitouch: Bool {
-        config.isGesturesEnabled || ((config.isMissionControlLabelsEnabled || config.isMissionControlGroupingEnabled)
-            && hoverService.isMissionControlActive)
+        config.isGesturesEnabled || (hoverService.isMissionControlActive && (
+            config.isMissionControlLabelsEnabled || config.isMissionControlGroupingEnabled
+                || (hoverService.isTracking && hoverService.usesNativeAppGrouping)
+        ))
     }
 
     /// `true` when the dock interaction suppressor should be active.

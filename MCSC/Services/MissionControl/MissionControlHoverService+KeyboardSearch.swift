@@ -16,7 +16,8 @@ extension MissionControlHoverService {
     func startKeyboardSession() {
         clearSearch()
 
-        guard isKeyboardNavigationEnabledProvider() || areWindowLabelsEnabled, keyboardTap == nil else { return }
+        guard isKeyboardNavigationEnabledProvider() || areWindowLabelsEnabled || usesNativeAppGrouping,
+              keyboardTap == nil else { return }
 
         debugLog("startKeyboardSession: installing MCKeyboardTapService", category: AppLogger.missionControl)
         let tap = MCKeyboardTapService()
@@ -79,6 +80,7 @@ extension MissionControlHoverService {
                 "Space switch key pressed (keyCode: \(keyCode)) - beginning space transition",
                 category: AppLogger.missionControl
             )
+            cancelRectangleDrag()
             beginSpaceTransition()
             return false // Pass through to WindowServer to change space
         }
@@ -163,12 +165,23 @@ extension MissionControlHoverService {
             searchOverlay.show(query: searchSession.query)
         }
 
-        currentMatches = searchSession.query.isEmpty
-            ? WindowSelectionEngine.rowMajorSorted(in: windows)
-            : searchSession.matches(in: windows)
+        if searchSession.query.isEmpty {
+            let matches = WindowSelectionEngine.rowMajorSorted(in: windows)
+            // Native raising can change the spatial order during a Tab cycle.
+            // Keep the existing order until the set of preview windows changes.
+            if !usesNativeAppGrouping || Set(currentMatches.map(\.windowNumber)) != Set(matches.map(\.windowNumber)) {
+                currentMatches = matches
+            }
+        } else {
+            currentMatches = searchSession.matches(in: windows)
+        }
 
         if searchSession.selectedIndex >= 0, searchSession.selectedIndex < currentMatches.count {
             let match = currentMatches[searchSession.selectedIndex]
+            if usesNativeAppGrouping, let id = CGWindowID(exactly: match.windowNumber) {
+                highlightGroupedKeyboardSelection(id, fallback: match.centerPoint)
+                return
+            }
             let center = previewCenter(for: match)
             WindowActivationAction.postSyntheticMouseMoved(to: center)
             updateOverlay(at: center)
@@ -181,6 +194,51 @@ extension MissionControlHoverService {
                 }
             }
         }
+    }
+
+    private func highlightGroupedKeyboardSelection(_ id: CGWindowID, fallback: CGPoint) {
+        let update = { [weak self] in
+            guard let self,
+                  let (_, frame) = self.groupedKeyboardTile(id, fallback: fallback) else { return }
+            let center = CGPoint(x: frame.midX, y: frame.midY)
+            // The system's hit order can lag behind its visual stack.
+            let points = [
+                center,
+                CGPoint(x: frame.minX + 0.15 * frame.width, y: frame.midY),
+                CGPoint(x: frame.maxX - 0.15 * frame.width, y: frame.midY),
+                CGPoint(x: frame.midX, y: frame.minY + 0.15 * frame.height),
+                CGPoint(x: frame.midX, y: frame.maxY - 0.15 * frame.height)
+            ]
+            let highlightPoint = points.first { point in
+                self.accessibilityService.getMissionControlPreviewTile(at: point)?.windowID == id
+            } ?? center
+            WindowActivationAction.postSyntheticMouseMoved(to: highlightPoint)
+            self.updateOverlay(at: highlightPoint, forceRefresh: true, preferredWindowID: id)
+        }
+        guard raiseNativePreviewIfOccluded(id) else {
+            update()
+            return
+        }
+        let index = searchSession.selectedIndex
+        let generation = overviewSessionGeneration
+        let cursor = CGEvent(source: nil)?.location
+        // The native stack may reflow. Follow the selected ID after it settles.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { [weak self] in
+            guard let self, self.overviewSessionGeneration == generation, !self.isLabelDismissalPending,
+                  !self.isMouseDown, !self.isSpaceTransitioning, self.searchSession.selectedIndex == index,
+                  self.currentMatches.indices.contains(index), self.currentMatches[index].windowNumber == Int(id),
+                  CGEvent(source: nil)?.location == cursor else { return }
+            update()
+        }
+    }
+
+    private func groupedKeyboardTile(_ id: CGWindowID, fallback: CGPoint) -> (AXUIElement, CGRect)? {
+        let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first
+        let bounds = info.flatMap(WindowSelectionEngine.boundsRect(for:))
+        let point = bounds.map { CGPoint(x: $0.midX, y: $0.midY) } ?? fallback
+        guard let (element, _) = accessibilityService.getMissionControlPreviewTile(at: point, matchingWindowIDs: [id]),
+              let frame = accessibilityService.getFrame(for: element), !frame.isEmpty else { return nil }
+        return (element, frame)
     }
 
     /// Activates the currently selected thumbnail. Reuses `currentMatches` from
@@ -205,6 +263,23 @@ extension MissionControlHoverService {
 
         let match = matches[index]
         HapticService.perform(.pinchIn)
+        if usesNativeAppGrouping, let id = CGWindowID(exactly: match.windowNumber) {
+            guard let (element, frame) = groupedKeyboardTile(id, fallback: match.centerPoint) else { return }
+            let center = CGPoint(x: frame.midX, y: frame.midY)
+            let visibleIDs = Set(windows.compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
+            let canClick = accessibilityService.getMissionControlPreviewTile(at: center, matchingWindowIDs: visibleIDs)?
+                .windowID == id
+            prepareForOverviewDismissal()
+            if !accessibilityService.performAction(kAXPressAction as String, on: element) {
+                if canClick {
+                    WindowActivationAction.performSyntheticClick(at: center)
+                } else {
+                    isLabelDismissalPending = false
+                    beginSpaceTransition()
+                }
+            }
+            return
+        }
         let activationPoint: CGPoint = if let frame = currentPreviewFrame, !frame.isEmpty {
             CGPoint(x: frame.midX, y: frame.midY)
         } else {
